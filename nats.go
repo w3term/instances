@@ -238,6 +238,135 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 		return fmt.Errorf("failed to subscribe to vm.query: %w", err)
 	}
 
+	// In the SetupNATSSubscriptions function, add this handler
+	_, err = m.natsClient.Subscribe("vm.session.check", func(msg *nats.Msg) {
+		log.Println("Received VM session check request")
+
+		var request struct {
+			UserID     string `json:"userId"`
+			TerminalID string `json:"terminalId"`
+		}
+
+		if err := json.Unmarshal(msg.Data, &request); err != nil {
+			log.Printf("Failed to unmarshal VM session check request: %v", err)
+
+			// Send error response if Reply subject is provided
+			if msg.Reply != "" {
+				errResponse := map[string]string{
+					"status": "error",
+					"error":  "Invalid request format",
+				}
+				errData, _ := json.Marshal(errResponse)
+				m.natsClient.Publish(msg.Reply, errData)
+			}
+			return
+		}
+
+		// Only proceed if we have a Reply subject
+		if msg.Reply == "" {
+			log.Println("No reply subject for VM session check, ignoring request")
+			return
+		}
+
+		// Process the request in a separate goroutine
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			// Check if the user is in cooldown
+			// (This would be implemented in your database layer)
+			inCooldown, cooldownInfo, err := m.db.CheckUserCooldown(ctx, request.UserID)
+			if err != nil {
+				log.Printf("Error checking cooldown for user %s: %v", request.UserID, err)
+			}
+
+			if inCooldown {
+				// User is in cooldown, return cooldown info
+				response := map[string]interface{}{
+					"status":   "cooldown",
+					"cooldown": cooldownInfo,
+				}
+				respData, _ := json.Marshal(response)
+				m.natsClient.Publish(msg.Reply, respData)
+				return
+			}
+
+			// Check if user has an existing active session
+			vms, err := m.db.GetVMsByUser(ctx, request.UserID)
+			if err != nil {
+				log.Printf("Error retrieving VMs for user %s: %v", request.UserID, err)
+				errResp := map[string]interface{}{
+					"status": "error",
+					"error":  err.Error(),
+				}
+				errData, _ := json.Marshal(errResp)
+				m.natsClient.Publish(msg.Reply, errData)
+				return
+			}
+
+			// Check if there are any active VMs for this user
+			for _, vm := range vms {
+				if vm.Status == VMStatusActive || vm.Status == VMStatusBusy {
+					// User has an existing session
+					response := map[string]interface{}{
+						"status": "existing_session",
+						"vmId":   vm.ID,
+						"vmIp":   vm.IP,
+					}
+					respData, _ := json.Marshal(response)
+					m.natsClient.Publish(msg.Reply, respData)
+					return
+				}
+			}
+
+			// Check if there's a pending VM creation for this user
+			isPending, err := m.checkPendingVMCreation(ctx, request.UserID)
+			if err != nil {
+				log.Printf("Error checking pending VM creation: %v", err)
+			}
+
+			if isPending {
+				// VM is being created
+				response := map[string]interface{}{
+					"status": "pending",
+				}
+				respData, _ := json.Marshal(response)
+				m.natsClient.Publish(msg.Reply, respData)
+				return
+			}
+
+			// Check if there's an available VM in the pool
+			availableVM, err := m.findAvailableVM(ctx)
+			if err != nil {
+				log.Printf("Error finding available VM: %v", err)
+			}
+
+			if availableVM != nil {
+				// There's a VM ready to use
+				response := map[string]interface{}{
+					"status": "ready",
+					"vmId":   availableVM.ID,
+					"vmIp":   availableVM.IP,
+				}
+				respData, _ := json.Marshal(response)
+				m.natsClient.Publish(msg.Reply, respData)
+				return
+			}
+
+			// No existing session, no pending VM, no available VM
+			// Indicate that the client should request a new VM
+			response := map[string]interface{}{
+				"status": "need_vm",
+			}
+			respData, _ := json.Marshal(response)
+			m.natsClient.Publish(msg.Reply, respData)
+		}()
+	})
+
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to vm.session.check: %w", err)
+	}
+
 	log.Println("NATS subscriptions set up successfully")
 	return nil
 }

@@ -56,7 +56,7 @@ func (m *DBManager) InitTables() error {
 		return fmt.Errorf("error creating vm_status enum type: %w", err)
 	}
 
-	// Create vms table with PostgreSQL syntax
+	// Create vms table
 	_, err = m.db.Exec(`
 		CREATE TABLE IF NOT EXISTS vms (
 			id VARCHAR(36) PRIMARY KEY,
@@ -64,7 +64,7 @@ func (m *DBManager) InitTables() error {
 			ip VARCHAR(45) NOT NULL,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			expires_at TIMESTAMP NOT NULL,
-			status vm_status NOT NULL DEFAULT 'active'
+			status VARCHAR(20) DEFAULT 'active'
 		)
 	`)
 	if err != nil {
@@ -84,6 +84,21 @@ func (m *DBManager) InitTables() error {
 	`)
 	if err != nil {
 		return fmt.Errorf("error creating user_vm_mappings table: %w", err)
+	}
+
+	// Create user_cooldowns table
+	_, err = m.db.Exec(`
+	CREATE TABLE IF NOT EXISTS user_cooldowns (
+		id SERIAL PRIMARY KEY,
+		user_id VARCHAR(255) NOT NULL,
+		expires_at TIMESTAMP NOT NULL,
+		reason VARCHAR(50) NOT NULL DEFAULT 'session_timeout',
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE (user_id, reason)
+	)
+	`)
+	if err != nil {
+		return fmt.Errorf("error creating user_cooldowns table: %w", err)
 	}
 
 	log.Println("Database tables initialized successfully")
@@ -146,7 +161,7 @@ func (m *DBManager) UpdateVMStatus(ctx context.Context, vmID string, status stri
 
 	result, err := m.db.ExecContext(ctx, `
 		UPDATE vms
-		SET status = $1::vm_status
+		SET status = $1
 		WHERE id = $2
 	`, status, vmID)
 	if err != nil {
@@ -175,7 +190,7 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 		FROM vms v
 		LEFT JOIN user_vm_mappings u ON v.id = u.vm_id
 		WHERE v.expires_at <= NOW()
-		AND v.status = $1::vm_status
+		AND v.status = $1
 	`, VMStatusActive)
 	if err != nil {
 		return nil, fmt.Errorf("error querying expired VMs: %w", err)
@@ -216,7 +231,7 @@ func (m *DBManager) GetVMsByUser(ctx context.Context, userID string) ([]*VM, err
 		FROM vms v
 		JOIN user_vm_mappings u ON v.id = u.vm_id
 		WHERE u.user_id = $1
-		AND v.status != $2::vm_status
+		AND v.status != $2
 	`, userID, VMStatusDeleted)
 	if err != nil {
 		return nil, fmt.Errorf("error querying user VMs: %w", err)

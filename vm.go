@@ -40,6 +40,7 @@ type VMCreationResponse struct {
 const (
 	VMStatusActive          = "active"
 	VMStatusBusy            = "busy"
+	VMStatusCreating        = "creating"
 	VMStatusPendingDeletion = "pending_deletion"
 	VMStatusDeleted         = "deleted"
 )
