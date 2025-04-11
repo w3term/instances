@@ -1,0 +1,313 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/nats-io/nats.go"
+)
+
+// SetupNATSSubscriptions sets up NATS subscriptions for VM management
+func (m *VMManager) SetupNATSSubscriptions() error {
+	// Subscribe to VM creation requests
+	_, err := m.natsClient.Subscribe("vm.create", func(msg *nats.Msg) {
+		log.Println("Received VM creation request")
+
+		// Parse the request to get userId
+		var request struct {
+			UserID      string `json:"userId"`
+			RequestID   string `json:"requestId"`
+			RequestedAt int64  `json:"requestedAt"`
+		}
+
+		if err := json.Unmarshal(msg.Data, &request); err != nil {
+			log.Printf("Failed to unmarshal VM creation request: %v", err)
+
+			// Send error response if Reply subject is provided
+			if msg.Reply != "" {
+				errResponse := map[string]string{
+					"status": "error",
+					"error":  "Invalid request format",
+				}
+				errData, _ := json.Marshal(errResponse)
+				m.natsClient.Publish(msg.Reply, errData)
+			}
+			return
+		}
+
+		// Send immediate acknowledgment if Reply subject is provided
+		if msg.Reply != "" {
+			response := map[string]interface{}{
+				"status":    "accepted",
+				"message":   "VM creation started",
+				"requestId": request.RequestID,
+			}
+			respData, err := json.Marshal(response)
+			if err != nil {
+				log.Printf("Failed to marshal acknowledgment response: %v", err)
+			} else {
+				if err := m.natsClient.Publish(msg.Reply, respData); err != nil {
+					log.Printf("Failed to send acknowledgment response: %v", err)
+				} else {
+					log.Println("Sent acknowledgment response for VM creation request")
+				}
+			}
+		}
+
+		// Start VM creation in a separate goroutine
+		go func() {
+			ctx := context.Background()
+
+			// Use the requestId if provided, otherwise generate one
+			requestID := request.RequestID
+			if requestID == "" {
+				requestID = fmt.Sprintf("req-%s", GenerateUniqueID(8))
+			}
+
+			log.Printf("Starting VM creation process (RequestID: %s, UserID: %s)", requestID, request.UserID)
+
+			vm, err := m.createVM(ctx, request.UserID)
+			if err != nil {
+				log.Printf("Failed to create VM (RequestID: %s): %v", requestID, err)
+
+				// Publish error notification
+				errorResp := map[string]interface{}{
+					"status":     "error",
+					"request_id": requestID,
+					"error":      err.Error(),
+				}
+				errData, _ := json.Marshal(errorResp)
+				m.natsClient.Publish("vm.creation.error", errData)
+				return
+			}
+
+			// Publish created VM info
+			vmInfo := &VMCreationResponse{
+				RequestID: requestID,
+				UserID:    request.UserID,
+				VMID:      vm.ID,
+				Name:      vm.Name,
+				IP:        vm.IP,
+				ExpiresAt: vm.ExpiresAt.Unix(),
+				Status:    vm.Status,
+			}
+
+			vmData, err := json.Marshal(vmInfo)
+			if err != nil {
+				log.Printf("Failed to marshal VM data (RequestID: %s): %v", requestID, err)
+				return
+			}
+
+			if err := m.natsClient.Publish("vm.created", vmData); err != nil {
+				log.Printf("Failed to publish vm.created message (RequestID: %s): %v", requestID, err)
+				return
+			}
+
+			log.Printf("Published VM creation for %s (%s) with IP %s (RequestID: %s)",
+				vm.Name, vm.ID, vm.IP, requestID)
+		}()
+	})
+
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to vm.create: %w", err)
+	}
+
+	// Subscribe to VM deletion requests
+	_, err = m.natsClient.Subscribe("vm.delete", func(msg *nats.Msg) {
+		var vmRequest VMRequest
+		if err := json.Unmarshal(msg.Data, &vmRequest); err != nil {
+			log.Printf("Failed to unmarshal VM deletion request: %v", err)
+
+			// Send error response if Reply subject is provided
+			if msg.Reply != "" {
+				errResponse := map[string]string{
+					"status": "error",
+					"error":  "Invalid request format",
+				}
+				errData, _ := json.Marshal(errResponse)
+				m.natsClient.Publish(msg.Reply, errData)
+			}
+			return
+		}
+
+		// Send immediate acknowledgment if Reply subject is provided
+		if msg.Reply != "" {
+			response := map[string]interface{}{
+				"status":  "accepted",
+				"message": "VM deletion started",
+				"vmId":    vmRequest.VMID,
+			}
+			respData, err := json.Marshal(response)
+			if err != nil {
+				log.Printf("Failed to marshal acknowledgment response: %v", err)
+			} else {
+				if err := m.natsClient.Publish(msg.Reply, respData); err != nil {
+					log.Printf("Failed to send acknowledgment response: %v", err)
+				} else {
+					log.Println("Sent acknowledgment response for VM deletion request")
+				}
+			}
+		}
+
+		// Start VM deletion in a separate goroutine
+		go func() {
+			ctx := context.Background()
+			err := m.deleteVM(ctx, vmRequest.VMID)
+			if err != nil {
+				log.Printf("Failed to delete VM %s: %v", vmRequest.VMID, err)
+
+				// Publish error notification
+				errorResp := map[string]interface{}{
+					"status": "error",
+					"vmId":   vmRequest.VMID,
+					"error":  err.Error(),
+				}
+				errData, _ := json.Marshal(errorResp)
+				m.natsClient.Publish("vm.deletion.error", errData)
+				return
+			}
+
+			// Publish deleted VM confirmation
+			deleteResp := map[string]interface{}{
+				"status": "deleted",
+				"vmId":   vmRequest.VMID,
+			}
+			deleteData, _ := json.Marshal(deleteResp)
+			if err := m.natsClient.Publish("vm.deleted", deleteData); err != nil {
+				log.Printf("Failed to publish vm.deleted message: %v", err)
+				return
+			}
+
+			log.Printf("Published VM deletion confirmation for ID %s", vmRequest.VMID)
+		}()
+	})
+
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to vm.delete: %w", err)
+	}
+
+	// Subscribe to VM status query requests
+	_, err = m.natsClient.Subscribe("vm.query", func(msg *nats.Msg) {
+		var query struct {
+			UserID string `json:"userId"`
+		}
+
+		if err := json.Unmarshal(msg.Data, &query); err != nil {
+			log.Printf("Failed to unmarshal VM query request: %v", err)
+			return
+		}
+
+		// Only proceed if we have a Reply subject
+		if msg.Reply == "" {
+			log.Println("No reply subject for VM query, ignoring request")
+			return
+		}
+
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			vms, err := m.db.GetVMsByUser(ctx, query.UserID)
+			if err != nil {
+				log.Printf("Error retrieving VMs for user %s: %v", query.UserID, err)
+				errResp := map[string]interface{}{
+					"status": "error",
+					"error":  err.Error(),
+				}
+				errData, _ := json.Marshal(errResp)
+				m.natsClient.Publish(msg.Reply, errData)
+				return
+			}
+
+			// Send VMs to the requester
+			response := map[string]interface{}{
+				"status": "success",
+				"vms":    vms,
+				"count":  len(vms),
+			}
+			respData, _ := json.Marshal(response)
+			m.natsClient.Publish(msg.Reply, respData)
+			log.Printf("Sent %d VMs for user %s", len(vms), query.UserID)
+		}()
+	})
+
+	if err != nil {
+		return fmt.Errorf("failed to subscribe to vm.query: %w", err)
+	}
+
+	log.Println("NATS subscriptions set up successfully")
+	return nil
+}
+
+// checkAndDeleteExpiredVMs checks for expired VMs and initiates deletion process
+func (m *VMManager) checkAndDeleteExpiredVMs(ctx context.Context) error {
+	expiredVMs, err := m.db.GetExpiredVMs(ctx)
+	if err != nil {
+		return fmt.Errorf("error getting expired VMs: %w", err)
+	}
+
+	for _, vm := range expiredVMs {
+		// Update VM status to pending_deletion
+		if err := m.db.UpdateVMStatus(ctx, vm.ID, VMStatusPendingDeletion); err != nil {
+			log.Printf("Error updating VM %s status: %v", vm.ID, err)
+			continue
+		}
+
+		// Create notification payload
+		var userID string
+		if vm.UserID != nil {
+			if id, ok := vm.UserID.(string); ok {
+				userID = id
+			}
+		}
+
+		// Publish notification about VM expiration
+		notification := map[string]interface{}{
+			"vmId":   vm.ID,
+			"name":   vm.Name,
+			"ip":     vm.IP,
+			"userId": userID,
+			"reason": "expired",
+		}
+
+		notifData, err := json.Marshal(notification)
+		if err != nil {
+			log.Printf("Error marshaling VM expiration notification: %v", err)
+			continue
+		}
+
+		// Publish to NATS
+		if err := m.natsClient.Publish("vm.expiring", notifData); err != nil {
+			log.Printf("Error publishing VM expiration notification: %v", err)
+			continue
+		}
+
+		log.Printf("Published expiration notification for VM %s (%s)", vm.Name, vm.ID)
+	}
+
+	return nil
+}
+
+// StartExpirationChecker starts a goroutine to periodically check for VM expirations
+func (m *VMManager) StartExpirationChecker(ctx context.Context, checkInterval time.Duration) {
+	log.Printf("Starting VM expiration checker with interval %s", checkInterval)
+
+	ticker := time.NewTicker(checkInterval)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				ticker.Stop()
+				log.Println("VM expiration checker stopped")
+				return
+			case <-ticker.C:
+				if err := m.checkAndDeleteExpiredVMs(ctx); err != nil {
+					log.Printf("Error checking expired VMs: %v", err)
+				}
+			}
+		}
+	}()
+}
