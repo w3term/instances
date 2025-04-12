@@ -190,8 +190,8 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 		FROM vms v
 		LEFT JOIN user_vm_mappings u ON v.id = u.vm_id
 		WHERE v.expires_at <= NOW()
-		AND v.status = $1
-	`, VMStatusActive)
+		AND (v.status = $1 OR v.status = $2)
+	`, VMStatusActive, VMStatusBusy)
 	if err != nil {
 		return nil, fmt.Errorf("error querying expired VMs: %w", err)
 	}

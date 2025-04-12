@@ -393,7 +393,7 @@ func (m *VMManager) checkAndDeleteExpiredVMs(ctx context.Context) error {
 			}
 		}
 
-		// Publish notification about VM expiration
+		// Create expiration message
 		notification := map[string]interface{}{
 			"vmId":   vm.ID,
 			"name":   vm.Name,
@@ -408,13 +408,40 @@ func (m *VMManager) checkAndDeleteExpiredVMs(ctx context.Context) error {
 			continue
 		}
 
-		// Publish to NATS
-		if err := m.natsClient.Publish("vm.expiring", notifData); err != nil {
-			log.Printf("Error publishing VM expiration notification: %v", err)
+		// Send Request and wait for Reply with timeout
+		msg, err := m.natsClient.Request("vm.expiring", notifData, 5*time.Second)
+		if err != nil {
+			log.Printf("Error or timeout on VM expiration notification for VM %s: %v", vm.ID, err)
+			// Handle error case - maybe retry or mark VM for forced deletion
 			continue
 		}
 
-		log.Printf("Published expiration notification for VM %s (%s)", vm.Name, vm.ID)
+		// Process response
+		var response struct {
+			Acknowledged bool   `json:"acknowledged"`
+			Error        string `json:"error,omitempty"`
+		}
+
+		if err := json.Unmarshal(msg.Data, &response); err != nil {
+			log.Printf("Error parsing expiration response for VM %s: %v", vm.ID, err)
+			continue
+		}
+
+		if response.Acknowledged && response.Error == "" {
+			log.Printf("Successfully notified clients of VM %s expiration, proceeding with deletion", vm.ID)
+
+			// Now proceed with actual deletion
+			if err := m.db.MarkVMDeleted(ctx, vm.ID); err != nil {
+				log.Printf("Error deleting expired VM %s: %v", vm.ID, err)
+			}
+
+			// Then delete the actual VM resources
+			if err := m.deleteVM(ctx, vm.ID); err != nil {
+				log.Printf("Error deleting VM %s resources: %v", vm.ID, err)
+			}
+		} else {
+			log.Printf("Failed to notify clients of VM %s expiration: %s", vm.ID, response.Error)
+		}
 	}
 
 	return nil
