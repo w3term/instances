@@ -16,15 +16,30 @@ var (
 	defaultInstanceTypeID = "c6f99499-7f59-4138-9427-a09db13af2bc" // Update with your instance type
 )
 
-// createVM creates a new VM using the Exoscale API
+// Creates a new VM using the Exoscale API
 func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
-	log.Println("Creating a new VM...")
+	log.Println("Creating a new VM instance on Exoscale infrastructure")
 
-	// Generate a unique name for the instance
-	vmName := fmt.Sprintf("cka-%s", GenerateUniqueID(6))
+	// Get the VM database entry that should already be created
+	vm, err := m.db.GetUserVM(ctx, userId)
+	if err != nil {
+		return nil, fmt.Errorf("error retrieving VM for user %s: %w", userId, err)
+	}
 
+	// A VM database entry must already be there (created by initializeVMCreation)
+	if vm == nil {
+		return nil, fmt.Errorf("initial VM not retrieved for user %s", userId)
+	}
+
+	// VM should still have the VMStatusCreating status in DB
+
+	if vm.Status != VMStatusCreating {
+		return nil, fmt.Errorf("initial VM for user %s does not have the status %s", userId, VMStatusCreating)
+	}
+
+	// Create VM instance
 	op, err := m.exoClient.CreateInstance(ctx, egoscale.CreateInstanceRequest{
-		Name:         vmName,
+		Name:         vm.Name,
 		DiskSize:     50,
 		Template:     &egoscale.Template{ID: egoscale.UUID(defaultTemplateID)},
 		InstanceType: &egoscale.InstanceType{ID: egoscale.UUID(defaultInstanceTypeID)},
@@ -55,46 +70,40 @@ func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
 	}
 	log.Printf("SSH is ready on VM %s (%s)", instance.Name, ipAddress)
 
-	// Create VM object
-	vm := &VM{
-		ID:             instance.ID.String(),
-		Name:           instance.Name,
-		IP:             ipAddress,
-		Busy:           true,
-		UserID:         userId,
-		DeletionNeeded: false,
-		Status:         VMStatusBusy,
-	}
+	// Update VM object with Exoscale information
+	vm.ExoscaleID = instance.ID.String()
+	vm.IP = ipAddress
+	vm.Busy = true
+	vm.Status = VMStatusActive
 
 	// Calculate VM expiration time
 	expiresAt := time.Now().Add(m.config.VMExpirationTime)
 	vm.ExpiresAt = expiresAt
 
-	// Save VM to database with user mapping
-	if err := m.db.SaveVM(ctx, vm, expiresAt); err != nil {
-		log.Printf("WARNING: Failed to save VM to database: %v", err)
-		// Note: We continue even if DB save fails, to avoid disrupting service
+	// Update VM in database with Exoscale information
+	if err := m.db.UpdateVM(ctx, vm); err != nil {
+		log.Printf("WARNING: Failed to update VM in database: %v", err)
 	}
 
-	log.Printf("Created new VM: %s (%s) with IP %s, expires at %s",
-		vm.Name, vm.ID, vm.IP, expiresAt.Format(time.RFC3339))
+	log.Printf("Created new VM: %s (%s) with Exoscale ID %s, IP %s, expires at %s",
+		vm.Name, vm.ID, vm.ExoscaleID, vm.IP, expiresAt.Format(time.RFC3339))
 	return vm, nil
 }
 
-// deleteVM deletes a VM and waits for the operation to complete
-func (m *VMManager) deleteVM(ctx context.Context, vmID string) error {
-	log.Printf("Deleting VM with ID %s...", vmID)
+// Deletes a VM and waits for the operation to complete
+func (m *VMManager) deleteVM(ctx context.Context, exoscaleID string) error {
+	log.Printf("Deleting VM with exoscaleID %s", exoscaleID)
 
 	// Parse the VM ID string into a UUID
-	parsedVMID, err := egoscale.ParseUUID(vmID)
+	parsedExoscaleID, err := egoscale.ParseUUID(exoscaleID)
 	if err != nil {
-		return fmt.Errorf("error parsing VM ID %s: %w", vmID, err)
+		return fmt.Errorf("error parsing VM with ExoscaleID %s: %w", exoscaleID, err)
 	}
 
 	// Delete the instance
-	op, err := m.exoClient.DeleteInstance(ctx, parsedVMID)
+	op, err := m.exoClient.DeleteInstance(ctx, parsedExoscaleID)
 	if err != nil {
-		return fmt.Errorf("error deleting VM with ID %s: %w", vmID, err)
+		return fmt.Errorf("error deleting VM with ExoscaleID %s: %w", exoscaleID, err)
 	}
 
 	// Wait for the operation to complete
@@ -102,13 +111,7 @@ func (m *VMManager) deleteVM(ctx context.Context, vmID string) error {
 		return fmt.Errorf("error waiting for VM deletion operation: %w", err)
 	}
 
-	// Mark VM as deleted in database
-	if err := m.db.MarkVMDeleted(ctx, vmID); err != nil {
-		log.Printf("WARNING: Failed to mark VM as deleted in database: %v", err)
-		// Continue with the deletion process even if DB update fails
-	}
-
-	log.Printf("Successfully deleted VM with ID %s", vmID)
+	log.Printf("Successfully deleted VM with ExoscaleID %s", exoscaleID)
 	return nil
 }
 

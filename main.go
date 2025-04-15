@@ -36,7 +36,7 @@ func main() {
 	// Start the background VM expiration checker
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	vmManager.StartExpirationChecker(ctx, 5*time.Minute)
+	vmManager.StartExpirationChecker(ctx, 1*time.Minute)
 
 	log.Println("VM manager service started and listening for NATS messages...")
 

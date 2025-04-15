@@ -75,6 +75,8 @@ func getExoscaleEndpoint(endpoint string) egoscale.Endpoint {
 		return egoscale.CHGva2
 	case "ATVie1":
 		return egoscale.ATVie1
+	case "ATVie2":
+		return egoscale.ATVie2
 	case "DEFra1":
 		return egoscale.DEFra1
 	default:
