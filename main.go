@@ -13,30 +13,33 @@ func main() {
 	// Load configuration from environment variables
 	cfg, err := LoadConfig()
 	if err != nil {
-		log.Fatalf("Failed to load configuration: %v", err)
+		log.Fatalf("failed to load configuration: %v", err)
 	}
 
 	// Create a new VM manager
 	vmManager, err := NewVMManager(cfg)
 	if err != nil {
-		log.Fatalf("Failed to create VM manager: %v", err)
+		log.Fatalf("failed to create VM manager: %v", err)
 	}
 	defer vmManager.Close()
 
 	// Initialize database tables
 	if err := vmManager.InitDatabase(); err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		log.Fatalf("failed to initialize database: %v", err)
 	}
 
 	// Setup NATS subscriptions
 	if err := vmManager.SetupNATSSubscriptions(); err != nil {
-		log.Fatalf("Failed to set up NATS subscriptions: %v", err)
+		log.Fatalf("failed to set up NATS subscriptions: %v", err)
 	}
 
 	// Start the background VM expiration checker
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	vmManager.StartExpirationChecker(ctx, 1*time.Minute)
+
+	// Start the background cooldown expiration checker
+	vmManager.StartCooldownExpirationChecker(ctx, 1*time.Minute)
 
 	log.Println("VM manager service started and listening for NATS messages...")
 
@@ -46,5 +49,5 @@ func main() {
 
 	// Block until a signal is received
 	<-done
-	log.Println("Shutting down...")
+	log.Println("shutting down...")
 }

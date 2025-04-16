@@ -41,13 +41,12 @@ func NewDBManager(dsn string) (*DBManager, error) {
 
 // Creates necessary tables if they don't exist
 func (m *DBManager) InitTables() error {
-	log.Println("Initializing database tables...")
-
 	// Create vms table
 	_, err := m.db.Exec(`
 		CREATE TABLE IF NOT EXISTS vms (
 			id SERIAL PRIMARY KEY,
 			exoscale_id VARCHAR(36),
+			user_id VARCHAR(255) NOT NULL,
 			name VARCHAR(255) NOT NULL,
 			ip VARCHAR(45),
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -57,22 +56,6 @@ func (m *DBManager) InitTables() error {
 	`)
 	if err != nil {
 		return fmt.Errorf("error creating vms table: %w", err)
-	}
-
-	// Create user_vm_mappings table
-	_, err = m.db.Exec(`
-		CREATE TABLE IF NOT EXISTS user_vm_mappings (
-			id SERIAL PRIMARY KEY,
-			user_id VARCHAR(255) NOT NULL,
-			vm_id INTEGER NOT NULL,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			FOREIGN KEY (vm_id) REFERENCES vms(id),
-			UNIQUE (user_id),
-		    UNIQUE (vm_id)
-		)
-	`)
-	if err != nil {
-		return fmt.Errorf("error creating user_vm_mappings table: %w", err)
 	}
 
 	// Create user_cooldowns table
@@ -90,51 +73,25 @@ func (m *DBManager) InitTables() error {
 		return fmt.Errorf("error creating user_cooldowns table: %w", err)
 	}
 
-	log.Println("Database tables initialized successfully")
+	log.Println("database tables initialized successfully")
 	return nil
 }
 
 // Init DB entry when VM creation step has started, initial status is VMStatusCreating
-func (m *VMManager) initializeVMCreation(ctx context.Context, userId string) (*VM, error) {
+func (m *DBManager) initializeVMCreation(ctx context.Context, userId string) (*VM, error) {
 	vm := &VM{
 		Name:   fmt.Sprintf("cka-%s", GenerateUniqueID(8)),
 		Status: VMStatusCreating,
 		UserID: userId,
 	}
 
-	// Begin transaction
-	tx, err := m.db.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback()
+	_, err := m.db.ExecContext(ctx, `
+        INSERT INTO vms (name, user_id, status, created_at)
+        VALUES ($1, $2, $3, $4)
+    `, vm.Name, vm.UserID, vm.Status, time.Now())
 
-	// Insert VM record and get the auto-generated ID
-	var vmID string
-	err = tx.QueryRowContext(ctx, `
-        INSERT INTO vms (name, status, created_at)
-        VALUES ($1, $2, $3)
-        RETURNING id
-    `, vm.Name, vm.Status, time.Now()).Scan(&vmID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to insert VM record: %w", err)
-	}
-
-	// Set the ID in our VM object (this is the DB internal ID, not the Exoscale ID)
-	vm.ID = vmID
-
-	// Associate VM with user
-	_, err = tx.ExecContext(ctx, `
-        INSERT INTO user_vm_mappings (user_id, vm_id, created_at)
-        VALUES ($1, $2, $3)
-    `, userId, vmID, time.Now())
-	if err != nil {
-		return nil, fmt.Errorf("failed to insert user-VM mapping: %w", err)
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
 	return vm, nil
@@ -175,18 +132,15 @@ func (m *DBManager) UpdateVMStatus(ctx context.Context, vmID string, status stri
 		return fmt.Errorf("VM with ID %s not found in database", vmID)
 	}
 
-	log.Printf("Successfully updated VM %s status to %s", vmID, status)
+	log.Printf("successfully updated VM %s status to %s", vmID, status)
 	return nil
 }
 
 // Retrieves VMs that have passed their expiration time
 func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
-	log.Println("Checking for expired VMs...")
-
 	rows, err := m.db.QueryContext(ctx, `
-		SELECT v.id, v.name, v.ip, v.exoscale_id, u.user_id
+		SELECT v.id, v.name, v.ip, v.exoscale_id, v.user_id
 		FROM vms v
-		LEFT JOIN user_vm_mappings u ON v.id = u.vm_id
 		WHERE v.expires_at <= NOW()
 		AND v.status = $1
 	`, VMStatusActive)
@@ -233,13 +187,16 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 		return nil, fmt.Errorf("error iterating VM rows: %w", err)
 	}
 
-	log.Printf("Found %d expired VMs", len(vms))
+	if len(vms) > 0 {
+		log.Printf("found %d expired VMs", len(vms))
+	}
+
 	return vms, nil
 }
 
 // Retrieves the VM associated with a specific user
 func (m *DBManager) GetUserVM(ctx context.Context, userID string) (*VM, error) {
-	log.Printf("Retrieving VM for user %s", userID)
+	log.Printf("retrieving VM for user %s", userID)
 
 	var vm VM
 	var status string
@@ -247,13 +204,12 @@ func (m *DBManager) GetUserVM(ctx context.Context, userID string) (*VM, error) {
 	var expiresAtNull sql.NullTime
 
 	err := m.db.QueryRowContext(ctx, `
-        SELECT v.id, v.name, v.ip, v.status, v.expires_at
+        SELECT v.id, v.name, v.user_id, v.ip, v.status, v.expires_at
         FROM vms v
-        JOIN user_vm_mappings u ON v.id = u.vm_id
-        WHERE u.user_id = $1
-        AND v.status != $2
+        WHERE v.user_id = $1
+        AND (v.status = $2 OR v.status = $3)
         LIMIT 1
-    `, userID, VMStatusDeleted).Scan(&vm.ID, &vm.Name, &ipNull, &status, &expiresAtNull)
+    `, userID, VMStatusCreating, VMStatusActive).Scan(&vm.ID, &vm.Name, &vm.UserID, &ipNull, &status, &expiresAtNull)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -325,7 +281,7 @@ func (m *DBManager) CheckUserCooldown(ctx context.Context, userID string) (bool,
 func (m *DBManager) SetUserCooldown(ctx context.Context, userID string, duration time.Duration, reason string) error {
 	expiresAt := time.Now().Add(duration)
 
-	log.Printf("Setting cooldown for user %s until %s for reason: %s",
+	log.Printf("setting cooldown for user %s until %s for reason: %s",
 		userID, expiresAt.Format(time.RFC3339), reason)
 
 	// Using upsert to handle the case where a cooldown already exists
@@ -338,6 +294,29 @@ func (m *DBManager) SetUserCooldown(ctx context.Context, userID string, duration
 
 	if err != nil {
 		return fmt.Errorf("error setting user cooldown: %w", err)
+	}
+
+	return nil
+}
+
+// Deletes expired cooldowns
+func (m *DBManager) deleteExpiredCooldowns(ctx context.Context) error {
+	result, err := m.db.ExecContext(ctx, `
+        DELETE FROM user_cooldowns 
+        WHERE expires_at < NOW()
+    `)
+
+	if err != nil {
+		return fmt.Errorf("error deleting expired cooldowns: %w", err)
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("error getting rows affected for expired cooldowns: %w", err)
+	}
+
+	if rowsAffected > 0 {
+		log.Printf("deleted %d expired user cooldowns", rowsAffected)
 	}
 
 	return nil

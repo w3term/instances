@@ -16,23 +16,22 @@ var (
 	defaultInstanceTypeID = "c6f99499-7f59-4138-9427-a09db13af2bc" // Update with your instance type
 )
 
-// Creates a new VM using the Exoscale API
+// Creates a new VM instance on Exoscale infrastructure
 func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
-	log.Println("Creating a new VM instance on Exoscale infrastructure")
+	log.Println("creating a new VM instance on Exoscale infrastructure")
 
-	// Get the VM database entry that should already be created
+	// Get the VM database entry for the user
 	vm, err := m.db.GetUserVM(ctx, userId)
 	if err != nil {
 		return nil, fmt.Errorf("error retrieving VM for user %s: %w", userId, err)
 	}
 
-	// A VM database entry must already be there (created by initializeVMCreation)
+	// An initial VM record must already exist in DB
 	if vm == nil {
 		return nil, fmt.Errorf("initial VM not retrieved for user %s", userId)
 	}
 
-	// VM should still have the VMStatusCreating status in DB
-
+	// Ensure this VM record has VMStatusCreating
 	if vm.Status != VMStatusCreating {
 		return nil, fmt.Errorf("initial VM for user %s does not have the status %s", userId, VMStatusCreating)
 	}
@@ -85,14 +84,13 @@ func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
 		log.Printf("WARNING: Failed to update VM in database: %v", err)
 	}
 
-	log.Printf("Created new VM: %s (%s) with Exoscale ID %s, IP %s, expires at %s",
-		vm.Name, vm.ID, vm.ExoscaleID, vm.IP, expiresAt.Format(time.RFC3339))
+	log.Printf("created new VM - Name: %s, ID: %s, Exoscale ID: %s, IP: %s", vm.Name, vm.ID, vm.ExoscaleID, vm.IP)
 	return vm, nil
 }
 
 // Deletes a VM and waits for the operation to complete
 func (m *VMManager) deleteVM(ctx context.Context, exoscaleID string) error {
-	log.Printf("Deleting VM with exoscaleID %s", exoscaleID)
+	log.Printf("deleting VM with exoscaleID %s", exoscaleID)
 
 	// Parse the VM ID string into a UUID
 	parsedExoscaleID, err := egoscale.ParseUUID(exoscaleID)
@@ -111,7 +109,7 @@ func (m *VMManager) deleteVM(ctx context.Context, exoscaleID string) error {
 		return fmt.Errorf("error waiting for VM deletion operation: %w", err)
 	}
 
-	log.Printf("Successfully deleted VM with ExoscaleID %s", exoscaleID)
+	log.Printf("successfully deleted VM with ExoscaleID %s", exoscaleID)
 	return nil
 }
 
@@ -125,7 +123,7 @@ func (m *VMManager) waitForOperation(ctx context.Context, operationID egoscale.U
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
-	log.Printf("Waiting for operation %s to complete...", operationID)
+	log.Printf("waiting for operation %s to complete...", operationID)
 
 	for {
 		select {
@@ -141,12 +139,12 @@ func (m *VMManager) waitForOperation(ctx context.Context, operationID egoscale.U
 			// Check operation state
 			switch op.State {
 			case "success":
-				log.Printf("Operation %s completed successfully", operationID)
+				log.Printf("operation %s completed successfully", operationID)
 				return nil
 			case "failure":
 				return fmt.Errorf("operation %s failed", operationID)
 			default:
-				log.Printf("Operation %s in progress (state: %s)...", operationID, op.State)
+				log.Printf("operation %s in progress (state: %s)...", operationID, op.State)
 			}
 		}
 	}
@@ -162,7 +160,7 @@ func (m *VMManager) waitForSSHPort(ip string, port int, timeout time.Duration) e
 	backoff := 2 * time.Second
 	maxBackoff := 15 * time.Second
 
-	log.Printf("Starting checks for SSH on %s", address)
+	log.Printf("starting checks for SSH on %s", address)
 
 	for attempt := 1; time.Now().Before(deadline); attempt++ {
 		conn, err := net.DialTimeout("tcp", address, 5*time.Second)
@@ -190,7 +188,7 @@ func (m *VMManager) waitForSSHPort(ip string, port int, timeout time.Duration) e
 			sleepTime = time.Until(deadline)
 		}
 
-		log.Printf("Waiting %v before next SSH check attempt", sleepTime)
+		log.Printf("waiting %v before next SSH check attempt", sleepTime)
 		time.Sleep(sleepTime)
 	}
 

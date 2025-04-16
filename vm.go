@@ -6,15 +6,15 @@ import (
 
 // VM represents a virtual machine instance
 type VM struct {
-	ID         string      `json:"id"`
-	ExoscaleID string      `json:"exoscaleId"`
-	Name       string      `json:"name"`
-	IP         string      `json:"ip"`
-	Busy       bool        `json:"busy"`
-	UserID     interface{} `json:"userId"` // Using interface{} to handle different types
-	CreatedAt  time.Time   `json:"created_at,omitempty"`
-	ExpiresAt  time.Time   `json:"expires_at,omitempty"`
-	Status     string      `json:"status,omitempty"`
+	ID         string    `json:"id"`
+	ExoscaleID string    `json:"exoscaleId"`
+	Name       string    `json:"name"`
+	IP         string    `json:"ip"`
+	Busy       bool      `json:"busy"`
+	UserID     string    `json:"userId"`
+	CreatedAt  time.Time `json:"created_at,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at,omitempty"`
+	Status     string    `json:"status,omitempty"`
 }
 
 // VMCreationResponse is the response to a VM creation request
