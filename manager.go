@@ -371,7 +371,9 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 }
 
 // Checks for expired VMs and initiates deletion process
-func (m *VMManager) checkAndDeleteExpiredVMs(ctx context.Context) error {
+func (m *VMManager) deleteExpiredVMs(ctx context.Context) error {
+	log.Printf("deleting expired VMs...")
+
 	expiredVMs, err := m.db.GetExpiredVMs(ctx)
 	if err != nil {
 		return fmt.Errorf("error getting expired VMs: %w", err)
@@ -384,20 +386,25 @@ func (m *VMManager) checkAndDeleteExpiredVMs(ctx context.Context) error {
 			continue
 		}
 
+		// Define cooldown expiration
+		expiryTime := time.Now().Add(3 * time.Hour)
+		formattedTime := expiryTime.Format("15:04")
+
 		// Create a cooldown entry for user
-		cooldownDuration := 3 * time.Hour
-		if err := m.db.SetUserCooldown(ctx, vm.UserID, cooldownDuration, "session_timeout"); err != nil {
+		if err := m.db.SetUserCooldown(ctx, vm.UserID, expiryTime, "session_timeout"); err != nil {
 			log.Printf("error setting user %s in cooldown: %v", vm.UserID, err)
 			continue
 		}
 
 		// Create expiration message
 		notification := map[string]interface{}{
-			"vmId":   vm.ID,
-			"name":   vm.Name,
-			"ip":     vm.IP,
 			"userId": vm.UserID,
+			"vmId":   vm.ID,
 			"reason": "session_timeout",
+			"cooldown": map[string]interface{}{
+				"expiryTimestamp": expiryTime.UnixMilli(),
+				"formattedTime":   formattedTime,
+			},
 		}
 
 		notifData, err := json.Marshal(notification)
@@ -459,7 +466,7 @@ func (m *VMManager) StartExpirationChecker(ctx context.Context, checkInterval ti
 				log.Println("VM expiration checker stopped")
 				return
 			case <-ticker.C:
-				if err := m.checkAndDeleteExpiredVMs(ctx); err != nil {
+				if err := m.deleteExpiredVMs(ctx); err != nil {
 					log.Printf("Error checking expired VMs: %v", err)
 				}
 			}

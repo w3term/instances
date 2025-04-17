@@ -33,9 +33,10 @@ func main() {
 		log.Fatalf("failed to set up NATS subscriptions: %v", err)
 	}
 
-	// Start the background VM expiration checker
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// Start the background VM expiration checker
 	vmManager.StartExpirationChecker(ctx, 1*time.Minute)
 
 	// Start the background cooldown expiration checker

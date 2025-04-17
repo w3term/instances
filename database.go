@@ -276,11 +276,8 @@ func (m *DBManager) CheckUserCooldown(ctx context.Context, userID string) (bool,
 }
 
 // Sets a cooldown period for a user
-func (m *DBManager) SetUserCooldown(ctx context.Context, userID string, duration time.Duration, reason string) error {
-	expiresAt := time.Now().Add(duration)
-
-	log.Printf("setting cooldown for user %s until %s for reason: %s",
-		userID, expiresAt.Format(time.RFC3339), reason)
+func (m *DBManager) SetUserCooldown(ctx context.Context, userID string, expiresAt time.Time, reason string) error {
+	log.Printf("setting cooldown for user %s until %s for reason: %s", userID, expiresAt, reason)
 
 	// Using upsert to handle the case where a cooldown already exists
 	_, err := m.db.ExecContext(ctx, `
@@ -299,6 +296,8 @@ func (m *DBManager) SetUserCooldown(ctx context.Context, userID string, duration
 
 // Deletes expired cooldowns
 func (m *DBManager) deleteExpiredCooldowns(ctx context.Context) error {
+	log.Printf("deleting expired cooldowns...")
+
 	result, err := m.db.ExecContext(ctx, `
         DELETE FROM user_cooldowns 
         WHERE expires_at < NOW()
