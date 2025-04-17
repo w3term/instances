@@ -196,8 +196,6 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 
 // Retrieves the VM associated with a specific user
 func (m *DBManager) GetUserVM(ctx context.Context, userID string) (*VM, error) {
-	log.Printf("retrieving VM for user %s", userID)
-
 	var vm VM
 	var status string
 	var ipNull sql.NullString

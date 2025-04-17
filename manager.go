@@ -139,7 +139,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 
 		// Send VM information is one is found
 		if vm != nil {
-			log.Printf("%s VM found for user %s", vm.Status, request.UserID)
+			log.Printf("[%s] VM found for user %s", vm.Status, request.UserID)
 
 			var response map[string]interface{}
 			response = make(map[string]interface{})
@@ -326,7 +326,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 
 			// Check status of existing VM is one is found
 			if vm != nil {
-				log.Printf("%s VM found for user %s", vm.Status, request.UserID)
+				log.Printf("[%s] VM found for user %s", vm.Status, request.UserID)
 
 				var response map[string]interface{}
 				response = make(map[string]interface{})
