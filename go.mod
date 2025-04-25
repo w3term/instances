@@ -1,6 +1,6 @@
 module github.com/web-terminal/instances
 
-go 1.24.1
+go 1.23.0
 
 require (
 	github.com/exoscale/egoscale/v3 v3.1.13
