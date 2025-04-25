@@ -1,4 +1,4 @@
-module github.com/lucj/instances-manager
+module github.com/web-terminal/instances
 
 go 1.24.1
 
