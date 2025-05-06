@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"time"
 
 	egoscale "github.com/exoscale/egoscale/v3"
 )
 
-// Default VM templates and instance types
+// Get templates and instance IDs
 var (
-	defaultTemplateID     = "a9ef2ae3-f34c-4265-a207-3e7a4747b1d4" // Update with your template ID
-	defaultInstanceTypeID = "c6f99499-7f59-4138-9427-a09db13af2bc" // Update with your instance type
+	defaultTemplateID     = os.Getenv("TEMPLATE_ID")
+	defaultInstanceTypeID = os.Getenv("INSTANCE_TYPE_ID")
 )
 
 // Creates a new VM instance on Exoscale infrastructure

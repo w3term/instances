@@ -38,8 +38,9 @@ func LoadConfig() (*Config, error) {
 		config.NatsURL = "nats://localhost:4222"
 	}
 
+	// Default to Geneva
 	if config.ExoscaleEndpoint == "" {
-		config.ExoscaleEndpoint = "CHDk2" // Default to Switzerland
+		config.ExoscaleEndpoint = "CHGva2"
 	}
 
 	// VM expiration time in hours, default to 3 hours
