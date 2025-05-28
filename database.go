@@ -141,9 +141,9 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 	rows, err := m.db.QueryContext(ctx, `
 		SELECT v.id, v.name, v.ip, v.exoscale_id, v.user_id
 		FROM vms v
-		WHERE v.expires_at <= NOW()
-		AND v.status = $1
-	`, VMStatusActive)
+		WHERE v.expires_at <= $1
+		AND v.status = $2
+	`, time.Now(), VMStatusActive)
 	if err != nil {
 		return nil, fmt.Errorf("error querying expired VMs: %w", err)
 	}
@@ -250,10 +250,10 @@ func (m *DBManager) CheckUserCooldown(ctx context.Context, userID string) (bool,
 	err := m.db.QueryRowContext(ctx, `
 		SELECT expires_at, reason 
 		FROM user_cooldowns 
-		WHERE user_id = $1 AND expires_at > NOW()
+		WHERE user_id = $1 AND expires_at > $2
 		ORDER BY expires_at DESC 
 		LIMIT 1
-	`, userID).Scan(&expiryTime, &reason)
+	`, userID, time.Now()).Scan(&expiryTime, &reason)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -300,8 +300,8 @@ func (m *DBManager) deleteExpiredCooldowns(ctx context.Context) error {
 
 	result, err := m.db.ExecContext(ctx, `
         DELETE FROM user_cooldowns 
-        WHERE expires_at < NOW()
-    `)
+        WHERE expires_at < $1
+    `, time.Now())
 
 	if err != nil {
 		return fmt.Errorf("error deleting expired cooldowns: %w", err)

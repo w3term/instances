@@ -387,11 +387,11 @@ func (m *VMManager) deleteExpiredVMs(ctx context.Context) error {
 		}
 
 		// Define cooldown expiration
-		expiryTime := time.Now().Add(3 * time.Hour)
-		formattedTime := expiryTime.Format("15:04")
+		expiresAt := time.Now().Add(m.config.CooldownExpirationTime * time.Hour)
+		formattedTime := expiresAt.Format("15:04")
 
 		// Create a cooldown entry for user
-		if err := m.db.SetUserCooldown(ctx, vm.UserID, expiryTime, "session_timeout"); err != nil {
+		if err := m.db.SetUserCooldown(ctx, vm.UserID, expiresAt, "session_timeout"); err != nil {
 			log.Printf("error setting user %s in cooldown: %v", vm.UserID, err)
 			continue
 		}
@@ -402,7 +402,7 @@ func (m *VMManager) deleteExpiredVMs(ctx context.Context) error {
 			"vmId":   vm.ID,
 			"reason": "session_timeout",
 			"cooldown": map[string]interface{}{
-				"expiryTimestamp": expiryTime.UnixMilli(),
+				"expiryTimestamp": expiresAt.UnixMilli(),
 				"formattedTime":   formattedTime,
 			},
 		}

@@ -21,6 +21,9 @@ type Config struct {
 
 	// VM settings
 	VMExpirationTime time.Duration
+
+	// Cooldown settings
+	CooldownExpirationTime time.Duration
 }
 
 // LoadConfig loads configuration from environment variables
@@ -53,6 +56,18 @@ func LoadConfig() (*Config, error) {
 			return nil, fmt.Errorf("invalid VM_EXPIRATION_HOURS: %w", err)
 		}
 		config.VMExpirationTime = hours
+	}
+
+	// VM expiration time in hours, default to 3 hours
+	cooldownExpirationStr := os.Getenv("COOLDOWN_EXPIRATION_HOURS")
+	if cooldownExpirationStr == "" {
+		config.CooldownExpirationTime = 3 * time.Hour
+	} else {
+		hours, err := time.ParseDuration(cooldownExpirationStr + "h")
+		if err != nil {
+			return nil, fmt.Errorf("invalid COOLDOWN_EXPIRATION_HOURS: %w", err)
+		}
+		config.CooldownExpirationTime = hours
 	}
 
 	// Validate required fields
