@@ -264,7 +264,7 @@ func (m *DBManager) CheckUserCooldown(ctx context.Context, userID string) (bool,
 	}
 
 	// User is in cooldown, format the info
-	formattedTime := expiryTime.Format("15:04")
+	formattedTime := fmt.Sprintf("%s (GMT)", expiryTime.Format("15:04"))
 
 	cooldownInfo := map[string]interface{}{
 		"expiryTimestamp": expiryTime.UnixMilli(),
