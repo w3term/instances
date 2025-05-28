@@ -302,6 +302,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 				log.Printf("error checking cooldown for user %s: %v", request.UserID, err)
 			}
 			if inCooldown {
+				log.Printf("user %s is currently in cooldown", request.UserID)
 				response := map[string]interface{}{
 					"status":   "cooldown",
 					"cooldown": cooldownInfo,
@@ -309,6 +310,8 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 				respData, _ := json.Marshal(response)
 				m.natsClient.Publish(msg.Reply, respData)
 				return
+			} else {
+				log.Printf("user %s is not in cooldown", request.UserID)
 			}
 
 			// Check if user has an existing VM (either in "active" or "creating" status)
@@ -387,8 +390,8 @@ func (m *VMManager) deleteExpiredVMs(ctx context.Context) error {
 		}
 
 		// Define cooldown expiration
-		expiresAt := time.Now().Add(m.config.CooldownExpirationTime * time.Hour)
-		formattedTime := expiresAt.Format("15:04")
+		expiresAt := time.Now().Add(m.config.CooldownExpirationTime)
+		formattedTime := fmt.Sprintf("%s (GMT)", expiresAt.Format("15:04"))
 
 		// Create a cooldown entry for user
 		if err := m.db.SetUserCooldown(ctx, vm.UserID, expiresAt, "session_timeout"); err != nil {
