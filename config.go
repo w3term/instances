@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -24,6 +25,9 @@ type Config struct {
 
 	// Cooldown settings
 	CooldownExpirationTime time.Duration
+
+	// VM quota
+	VMMaxNumber int
 }
 
 // LoadConfig loads configuration from environment variables
@@ -68,6 +72,18 @@ func LoadConfig() (*Config, error) {
 			return nil, fmt.Errorf("invalid COOLDOWN_EXPIRATION_HOURS: %w", err)
 		}
 		config.CooldownExpirationTime = hours
+	}
+
+	// Check VM quota
+	vmMaxNumberStr := os.Getenv("VM_MAX_NUMBER")
+	if vmMaxNumberStr == "" {
+		config.VMMaxNumber = 10
+	} else {
+		vmMaxNumber, err := strconv.Atoi(vmMaxNumberStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid VM_MAX_NUMBER: %w", err)
+		}
+		config.VMMaxNumber = vmMaxNumber
 	}
 
 	// Validate required fields

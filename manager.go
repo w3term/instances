@@ -124,6 +124,30 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 
 		log.Printf("received VM creation request for user %s", request.UserID)
 
+		// Check if VM quota is reached
+		activeVMsNumber, err := m.db.GetNumberOfActiveVMs(ctx)
+		if err != nil {
+			log.Printf("error retrieving number of active VMs: %v", err)
+			errResp := map[string]interface{}{
+				"status": "error",
+				"error":  err.Error(),
+			}
+			errData, _ := json.Marshal(errResp)
+			m.natsClient.Publish(msg.Reply, errData)
+			return
+		} else {
+			if activeVMsNumber >= m.config.VMMaxNumber {
+				log.Printf("Number of active VM (%d) has reached the allowed quota (%d)", activeVMsNumber, m.config.VMMaxNumber)
+				errResp := map[string]interface{}{
+					"status": "error",
+					"error":  "No more environment available. Please try again later.",
+				}
+				errData, _ := json.Marshal(errResp)
+				m.natsClient.Publish(msg.Reply, errData)
+				return
+			}
+		}
+
 		// Check if a VM is already associated to this user
 		vm, err := m.db.GetUserVM(ctx, request.UserID)
 		if err != nil {

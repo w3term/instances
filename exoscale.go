@@ -13,8 +13,8 @@ import (
 
 // Get templates and instance IDs
 var (
-	defaultTemplateID     = os.Getenv("TEMPLATE_ID")
-	defaultInstanceTypeID = os.Getenv("INSTANCE_TYPE_ID")
+	ckaTemplateID     = os.Getenv("CKA_TEMPLATE_ID")
+	ckaInstanceTypeID = os.Getenv("CKA_INSTANCE_TYPE_ID")
 )
 
 // Creates a new VM instance on Exoscale infrastructure
@@ -41,8 +41,8 @@ func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
 	op, err := m.exoClient.CreateInstance(ctx, egoscale.CreateInstanceRequest{
 		Name:         vm.Name,
 		DiskSize:     50,
-		Template:     &egoscale.Template{ID: egoscale.UUID(defaultTemplateID)},
-		InstanceType: &egoscale.InstanceType{ID: egoscale.UUID(defaultInstanceTypeID)},
+		Template:     &egoscale.Template{ID: egoscale.UUID(ckaTemplateID)},
+		InstanceType: &egoscale.InstanceType{ID: egoscale.UUID(ckaInstanceTypeID)},
 	})
 
 	if err != nil {

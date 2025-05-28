@@ -194,6 +194,25 @@ func (m *DBManager) GetExpiredVMs(ctx context.Context) ([]*VM, error) {
 	return vms, nil
 }
 
+// Retrieves the number of VMs with status VMStatusActive or VMStatusCreating
+func (m *DBManager) GetNumberOfActiveVMs(ctx context.Context) (int, error) {
+	var count int
+	err := m.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM vms v
+		WHERE v.status = $1
+		OR v.status = $2
+	`, VMStatusActive, VMStatusCreating).Scan(&count)
+
+	if err != nil {
+		return 0, fmt.Errorf("error querying active VMs count: %w", err)
+	}
+
+	log.Printf("found %d active VMs", count)
+
+	return count, nil
+}
+
 // Retrieves the VM associated with a specific user
 func (m *DBManager) GetUserVM(ctx context.Context, userID string) (*VM, error) {
 	var vm VM
