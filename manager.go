@@ -108,6 +108,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 			UserID      string `json:"userId"`
 			RequestID   string `json:"requestId"`
 			RequestedAt int64  `json:"requestedAt"`
+			VMType      string `json:"vmtype"`
 		}
 
 		if err := json.Unmarshal(msg.Data, &request); err != nil {
@@ -122,31 +123,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 			return
 		}
 
-		log.Printf("received VM creation request for user %s", request.UserID)
-
-		// Check if VM quota is reached
-		activeVMsNumber, err := m.db.GetNumberOfActiveVMs(ctx)
-		if err != nil {
-			log.Printf("error retrieving number of active VMs: %v", err)
-			errResp := map[string]interface{}{
-				"status": "error",
-				"error":  err.Error(),
-			}
-			errData, _ := json.Marshal(errResp)
-			m.natsClient.Publish(msg.Reply, errData)
-			return
-		} else {
-			if activeVMsNumber >= m.config.VMMaxNumber {
-				log.Printf("Number of active VM (%d) has reached the allowed quota (%d)", activeVMsNumber, m.config.VMMaxNumber)
-				errResp := map[string]interface{}{
-					"status": "error",
-					"error":  "No more environment available. Please try again later.",
-				}
-				errData, _ := json.Marshal(errResp)
-				m.natsClient.Publish(msg.Reply, errData)
-				return
-			}
-		}
+		log.Printf("received [%s] VM creation request for user [%s]", request.VMType, request.UserID)
 
 		// Check if a VM is already associated to this user
 		vm, err := m.db.GetUserVM(ctx, request.UserID)
@@ -192,6 +169,38 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 
 		// No VM found for the user
 
+		// Get configuration of the type of VM requested
+		vmConfig, err := getVMConfig(request.VMType)
+		if err != nil {
+			log.Printf("failed to get config for VM of type %s: %v", request.VMType, err)
+		}
+
+		log.Printf("configuration for VM of type %s: %v", request.VMType, vmConfig)
+
+		// Make sure quota is not reached for this type of VM
+		activeVMsNumber, err := m.db.GetNumberOfActiveVMs(ctx, request.VMType)
+		if err != nil {
+			log.Printf("error retrieving number of active VMs of type %s: %v", err, request.VMType)
+			errResp := map[string]interface{}{
+				"status": "error",
+				"error":  err.Error(),
+			}
+			errData, _ := json.Marshal(errResp)
+			m.natsClient.Publish(msg.Reply, errData)
+			return
+		} else {
+			if activeVMsNumber >= vmConfig.Quota {
+				log.Printf("Number of active VM (%d) of type (%s) has reached the allowed quota (%d)", activeVMsNumber, request.VMType, m.config.VMMaxNumber)
+				errResp := map[string]interface{}{
+					"status": "error",
+					"error":  "No more environment available. Please try again later.",
+				}
+				errData, _ := json.Marshal(errResp)
+				m.natsClient.Publish(msg.Reply, errData)
+				return
+			}
+		}
+
 		// Create a VM in DB only to keep track of the creation step
 		vm, err = m.db.initializeVMCreation(context.Background(), request.UserID)
 		if err != nil {
@@ -236,7 +245,7 @@ func (m *VMManager) SetupNATSSubscriptions() error {
 			log.Printf("starting VM creation process (RequestID: %s, UserID: %s)", requestID, request.UserID)
 
 			// Create VM instance on infrastructure
-			vm, err := m.createVM(ctx, request.UserID)
+			vm, err := m.createVM(ctx, request.UserID, vmConfig)
 			if err != nil {
 				log.Printf("failed to create VM (RequestID: %s): %v", requestID, err)
 

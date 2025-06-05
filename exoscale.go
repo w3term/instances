@@ -5,21 +5,15 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"time"
 
 	egoscale "github.com/exoscale/egoscale/v3"
 )
 
-// Get templates and instance IDs
-var (
-	ckaTemplateID     = os.Getenv("CKA_TEMPLATE_ID")
-	ckaInstanceTypeID = os.Getenv("CKA_INSTANCE_TYPE_ID")
-)
-
 // Creates a new VM instance on Exoscale infrastructure
-func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
-	log.Println("creating a new VM instance on Exoscale infrastructure")
+func (m *VMManager) createVM(ctx context.Context, userId string, vmConfig *VMConfig) (*VM, error) {
+	log.Println("creating a new VM instance...")
+	log.Printf("VM configuration is %+v", vmConfig)
 
 	// Get the VM database entry for the user
 	vm, err := m.db.GetUserVM(ctx, userId)
@@ -41,8 +35,8 @@ func (m *VMManager) createVM(ctx context.Context, userId string) (*VM, error) {
 	op, err := m.exoClient.CreateInstance(ctx, egoscale.CreateInstanceRequest{
 		Name:         vm.Name,
 		DiskSize:     50,
-		Template:     &egoscale.Template{ID: egoscale.UUID(ckaTemplateID)},
-		InstanceType: &egoscale.InstanceType{ID: egoscale.UUID(ckaInstanceTypeID)},
+		Template:     &egoscale.Template{ID: egoscale.UUID(vmConfig.TemplateID)},
+		InstanceType: &egoscale.InstanceType{ID: egoscale.UUID(vmConfig.InstanceType)},
 	})
 
 	if err != nil {

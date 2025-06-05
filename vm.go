@@ -4,6 +4,17 @@ import (
 	"time"
 )
 
+type VMConfig struct {
+	TemplateID   string `yaml:"template_id"`
+	InstanceType string `yaml:"instance_type"`
+	Quota        int    `yaml:"quota"`
+	User         string `yaml:"user"`
+}
+
+type VMsConfig struct {
+	AvailableVMs map[string]VMConfig `yaml:"vms"`
+}
+
 // VM represents a virtual machine instance
 type VM struct {
 	ID         string    `json:"id"`

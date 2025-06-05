@@ -42,7 +42,7 @@ func LoadConfig() (*Config, error) {
 
 	// Set defaults
 	if config.NatsURL == "" {
-		config.NatsURL = "nats://localhost:4222"
+		config.NatsURL = "nats://nats:4222"
 	}
 
 	// Default to Geneva
